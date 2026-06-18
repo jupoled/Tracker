@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Daily">
+<title>Daily</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+body { background:#0A0A0A; color:#E0E0E0; font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif; min-height:100vh; padding-bottom:50px; overflow-x:hidden; }
+textarea,input { -webkit-appearance:none; border-radius:8px; }
+button { -webkit-appearance:none; font-family:inherit; }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useCallback,useMemo,useEffect}=React;
+
+// ── Colors ──
+const G="#C8A96E",GD="rgba(200,169,110,0.15)",R="#C0392B",RD="rgba(192,57,43,0.15)",
+      GR="#27AE60",GRD="rgba(39,174,96,0.12)",BG="#0A0A0A",S1="#111111",S2="#161616",
+      B1="#1E1E1E",B2="#252525",TX="#E0E0E0",MT="#555555";
+
+const MN=["January","February","March","April","May","June","July","August","September","October","November","December"];
+
+// ── Habit definitions ──
+const KEYSTONE=[{id:"wake",label:"Wake Up By 5:00 AM"},{id:"gym",label:"Gym"},{id:"diet",label:"Diet On Plan"},{id:"ambix",label:"Daily Ambix Task"},{id:"sleep",label:"Sleep By 10:00 PM"}];
+const SYSTEMS=[{id:"chores",label:"Daily Chores"},{id:"plantmr",label:"Plan Tomorrow"},{id:"cold",label:"Cold Shower"},{id:"nophone",label:"No Phone Before Gym"}];
+const AVOID=[{id:"noweed",label:"No Weed"},{id:"noporn",label:"No Porn / Masturbation"},{id:"nobed_am",label:"No Lying In Bed After 6 AM"},{id:"nobed_pm",label:"No Lying In Bed Before 9 PM"}];
+const MORNING_STEPS=["Brush Teeth","Face Wash","Moisturize","Shower","Get Dressed"];
+const NIGHT_STEPS=["Brush Teeth","Face Wash","Moisturize","Prepare Clothes","Set Alarm","Review Tomorrow"];
+const ALL_IDS=[...KEYSTONE.map(h=>h.id),...SYSTEMS.map(h=>h.id),"morning","night",...AVOID.map(h=>h.id)];
+const TOTAL=ALL_IDS.length; // 15
+
+const VAPE_GOALS=[{val:100,label:"Under 100/day"},{val:75,label:"Under 75/day"},{val:50,label:"Under 50/day"},{val:25,label:"Under 25/day"}];
+
+const ACHIEVEMENTS=[
+  {id:"str7",icon:"🔥",label:"7-Day Streak",desc:"Any habit, 7 days straight",check:s=>s.longestStreak>=7},
+  {id:"str30",icon:"🔥",label:"30-Day Streak",desc:"Any habit, 30 days straight",check:s=>s.longestStreak>=30},
+  {id:"str100",icon:"🔥",label:"100-Day Streak",desc:"100 days straight",check:s=>s.longestStreak>=100},
+  {id:"gym30",icon:"💪",label:"30 Gym Sessions",desc:"Log gym 30 times",check:s=>s.gymTotal>=30},
+  {id:"weed30",icon:"🚫",label:"30 Days No Weed",desc:"No weed 30 days straight",check:s=>s.noweedStreak>=30},
+  {id:"pfwk",icon:"👑",label:"Perfect Week",desc:"7 consecutive 90%+ days",check:s=>s.perfectWeek},
+  {id:"wt10",icon:"📈",label:"10 lbs Lost",desc:"Drop 10 lbs from start",check:s=>s.lbsLost>=10},
+  {id:"vp5",icon:"💨",label:"5 Days Under Vape Goal",desc:"Hit vape goal 5 days running",check:s=>s.vapeGoalStreak>=5},
+  {id:"vp14",icon:"💨",label:"14 Days Under Vape Goal",desc:"Hit vape goal 14 days running",check:s=>s.vapeGoalStreak>=14},
+  {id:"vp30",icon:"💨",label:"30 Days Under Vape Goal",desc:"Hit vape goal 30 days running",check:s=>s.vapeGoalStreak>=30},
+];
+
+// ── Storage ──
+const KEY="ht_v5";
+function load(){try{return JSON.parse(localStorage.getItem(KEY)||"{}");}catch{return{};}}
+function persist(d){try{localStorage.setItem(KEY,JSON.stringify(d));}catch{}}
+
+// ── Date helpers ──
+function today(){const d=new Date();d.setHours(0,0,0,0);return d;}
+function dk(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;}
+function dim(y,m){return new Date(y,m+1,0).getDate();}
+function addDays(d,n){const r=new Date(d);r.setDate(r.getDate()+n);return r;}
+
+// ── Score: three states per habit ──
+// Non-avoid: "done"|"fail"|undefined  →  done=+1, fail=-1 on score, undefined=0
+// Avoid:     "ok"|"fail"|undefined    →  ok=+1, fail=-1, undefined=0
+function dayScore(dd){
+  if(!dd)return{done:0,fail:0,total:TOTAL,pct:0};
+  let done=0,fail=0;
+  ALL_IDS.forEach(id=>{
+    const v=dd[id];
+    const isAv=!!AVOID.find(a=>a.id===id);
+    if(isAv){if(v==="ok")done++;else if(v==="fail")fail++;}
+    else{if(v==="done")done++;else if(v==="fail")fail++;}
+  });
+  const scored=done; // only done counts positively; fail counts negatively
+  const pct=Math.max(0,Math.round(((done-fail)/TOTAL)*100));
+  return{done,fail,total:TOTAL,pct};
+}
+function scoreColor(p){return p>=90?G:p>=70?"#FFFFFF":R;}
+
+function calcStreak(data,habitId){
+  const T=today();let cur=0,best=0,tmp=0;
+  for(let i=0;i<365;i++){
+    const dd=(data[dk(addDays(T,-i))]||{});
+    const isAv=AVOID.find(a=>a.id===habitId);
+    const v=dd[habitId];
+    const ok=isAv?v==="ok":v==="done";
+    if(ok){if(i===0||cur>0)cur++;tmp++;best=Math.max(best,tmp);}
+    else{if(i===0)cur=0;else if(cur>0)cur=0;tmp=0;}
+  }
+  return{cur,best};
+}
+
+// ── Vape helpers ──
+function vapeHits(data,key){return data[key]?.vape||0;}
+function vapeUnderGoal(hits,goal){return goal>0&&hits<goal;}
+function vapeGoalStreak(data,goal){
+  if(!goal)return 0;
+  const T=today();let s=0;
+  for(let i=0;i<365;i++){
+    const h=vapeHits(data,dk(addDays(T,-i)));
+    if(vapeUnderGoal(h,goal))s++;else break;
+  }
+  return s;
+}
+
+// ── UI primitives ──
+const Card=({children,style={}})=>(
+  <div style={{background:S1,border:`1px solid ${B1}`,borderRadius:12,padding:16,...style}}>{children}</div>
+);
+const Lbl=({children,style={}})=>(
+  <div style={{fontSize:9,letterSpacing:"0.18em",textTransform:"uppercase",color:MT,...style}}>{children}</div>
+);
+function Bar({value,max,color=G,height=5}){
+  const p=max>0?Math.min(100,(value/max)*100):0;
+  return(
+    <div style={{background:B2,borderRadius:99,height,overflow:"hidden"}}>
+      <div style={{width:`${p}%`,height:"100%",background:color,borderRadius:99,transition:"width 0.4s ease"}}/>
+    </div>
+  );
+}
+function ScoreRing({pct}){
+  const r=44,c=2*Math.PI*r,off=c-(pct/100)*c,col=scoreColor(pct);
+  return(
+    <svg width={110} height={110} style={{display:"block",flexShrink:0}}>
+      <circle cx={55} cy={55} r={r} fill="none" stroke={B2} strokeWidth={5}/>
+      <circle cx={55} cy={55} r={r} fill="none" stroke={col} strokeWidth={5}
+        strokeDasharray={c} strokeDashoffset={off} strokeLinecap="round"
+        transform="rotate(-90 55 55)" style={{transition:"stroke-dashoffset 0.6s ease,stroke 0.4s"}}/>
+      <text x={55} y={50} textAnchor="middle" fill={col} fontSize={22} fontWeight={700} dy="0.35em">{pct}%</text>
+      <text x={55} y={72} textAnchor="middle" fill={MT} fontSize={9} letterSpacing={2}>TODAY</text>
+    </svg>
+  );
+}
+function MiniChart({points,color=G}){
+  if(points.length<2)return null;
+  const mn=Math.min(...points)-1,mx=Math.max(...points)+1,W=280,H=50;
+  const xs=points.map((_,i)=>(i/(points.length-1))*W);
+  const ys=points.map(p=>H-((p-mn)/(mx-mn))*H);
+  const path=xs.map((x,i)=>`${i===0?"M":"L"}${x},${ys[i]}`).join(" ");
+  return(
+    <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{overflow:"visible"}}>
+      <path d={path} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"/>
+      {points.map((p,i)=><circle key={i} cx={xs[i]} cy={ys[i]} r={3} fill={color}/>)}
+    </svg>
+  );
+}
+
+// ── Three-state HabitRow ──
+// Non-avoid: cycles undefined→"done"→"fail"→undefined
+// Avoid:     cycles undefined→"ok"→"fail"→undefined
+function HabitRow({habit,value,onChange,streak}){
+  const isAv=!!AVOID.find(a=>a.id===habit.id);
+  const isDone=isAv?value==="ok":value==="done";
+  const isFail=value==="fail";
+  const isEmpty=!value;
+
+  let bg=S2,border=B2,lc=TX;
+  if(isDone){bg=isAv?GRD:GD;border=isAv?GR:G;lc=isAv?GR:G;}
+  if(isFail){bg=RD;border=R;lc=R;}
+
+  const toggle=()=>{
+    if(isAv){
+      if(!value)onChange("ok");
+      else if(value==="ok")onChange("fail");
+      else onChange(undefined);
+    } else {
+      if(!value)onChange("done");
+      else if(value==="done")onChange("fail");
+      else onChange(undefined);
+    }
+  };
+
+  return(
+    <div onClick={toggle} style={{display:"flex",alignItems:"center",justifyContent:"space-between",background:bg,border:`1px solid ${border}`,borderRadius:10,padding:"12px 14px",marginBottom:6,cursor:"pointer",transition:"background 0.15s,border 0.15s",userSelect:"none",WebkitUserSelect:"none"}}>
+      <div style={{display:"flex",alignItems:"center",gap:10}}>
+        <div style={{width:22,height:22,borderRadius:6,border:`1.5px solid ${isDone||isFail?"transparent":B2}`,background:isDone?(isAv?GR:G):isFail?R:S1,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,transition:"background 0.15s"}}>
+          {isDone&&<span style={{fontSize:11,color:isAv?"#fff":BG,fontWeight:900}}>✓</span>}
+          {isFail&&<span style={{fontSize:11,color:"#fff",fontWeight:900}}>✕</span>}
+        </div>
+        <span style={{fontSize:13,color:lc,fontWeight:500,transition:"color 0.15s"}}>{habit.label}</span>
+      </div>
+      <div style={{display:"flex",alignItems:"center",gap:6}}>
+        {isEmpty&&<span style={{fontSize:9,color:"#2a2a2a",letterSpacing:"0.05em"}}>TAP</span>}
+        {streak?.cur>0&&<span style={{fontSize:11,color:G,fontWeight:700}}>🔥{streak.cur}</span>}
+      </div>
+    </div>
+  );
+}
+
+function RoutineRow({label,steps,value,onChange}){
+  const [open,setOpen]=useState(false);
+  const isDone=value==="done";
+  const isFail=value==="fail";
+  let bg=S2,border=B2,lc=TX;
+  if(isDone){bg=GD;border=G;lc=G;}
+  if(isFail){bg=RD;border=R;lc=R;}
+  return(
+    <div style={{marginBottom:6}}>
+      <div onClick={()=>setOpen(o=>!o)} style={{display:"flex",alignItems:"center",justifyContent:"space-between",background:bg,border:`1px solid ${border}`,borderRadius:open?"10px 10px 0 0":10,padding:"12px 14px",cursor:"pointer",userSelect:"none",transition:"all 0.15s"}}>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <div style={{width:22,height:22,borderRadius:6,background:isDone?G:isFail?R:S1,border:`1.5px solid ${isDone||isFail?"transparent":B2}`,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+            {isDone&&<span style={{fontSize:11,color:BG,fontWeight:900}}>✓</span>}
+            {isFail&&<span style={{fontSize:11,color:"#fff",fontWeight:900}}>✕</span>}
+          </div>
+          <span style={{fontSize:13,color:lc,fontWeight:500}}>{label}</span>
+        </div>
+        <span style={{fontSize:13,color:MT,display:"inline-block",transform:open?"rotate(90deg)":"none",transition:"transform 0.2s"}}>›</span>
+      </div>
+      {open&&(
+        <div style={{background:S1,border:`1px solid ${B2}`,borderTop:"none",borderRadius:"0 0 10px 10px",padding:"12px 14px"}}>
+          {steps.map((s,i)=>(
+            <div key={i} style={{fontSize:12,color:MT,padding:"4px 0",borderBottom:i<steps.length-1?`1px solid ${B1}`:"none"}}>· {s}</div>
+          ))}
+          <div style={{display:"flex",gap:8,marginTop:10}}>
+            <button onClick={(e)=>{e.stopPropagation();onChange("done");setOpen(false);}} style={{flex:1,padding:"9px 0",background:GD,border:`1px solid ${G}`,borderRadius:7,color:G,fontSize:11,letterSpacing:"0.1em",textTransform:"uppercase",cursor:"pointer"}}>✓ Complete</button>
+            <button onClick={(e)=>{e.stopPropagation();onChange("fail");setOpen(false);}} style={{flex:1,padding:"9px 0",background:RD,border:`1px solid ${R}`,borderRadius:7,color:R,fontSize:11,letterSpacing:"0.1em",textTransform:"uppercase",cursor:"pointer"}}>✕ Failed</button>
+            {value&&<button onClick={(e)=>{e.stopPropagation();onChange(undefined);}} style={{padding:"9px 12px",background:"transparent",border:`1px solid ${B2}`,borderRadius:7,color:MT,fontSize:11,cursor:"pointer"}}>↺</button>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Dashboard summary cards ──
+function DashCards({pct,weight,steps,vapeHits,curStreak}){
+  const cards=[
+    {label:"Score",val:`${pct}%`,color:scoreColor(pct)},
+    {label:"Weight",val:weight?`${weight} lbs`:"--",color:TX},
+    {label:"Steps",val:steps?steps.toLocaleString():"--",color:steps>=10000?GR:TX},
+    {label:"Vape Hits",val:vapeHits||0,color:TX},
+    {label:"Streak",val:`${curStreak}d`,color:curStreak>0?G:TX},
+  ];
+  return(
+    <div style={{display:"flex",gap:6,marginBottom:12,overflowX:"auto",paddingBottom:4}}>
+      {cards.map(c=>(
+        <div key={c.label} style={{flex:"0 0 auto",background:S1,border:`1px solid ${B1}`,borderRadius:10,padding:"10px 12px",minWidth:72,textAlign:"center"}}>
+          <div style={{fontSize:16,fontWeight:700,color:c.color,letterSpacing:"-0.02em"}}>{c.val}</div>
+          <Lbl style={{marginTop:3}}>{c.label}</Lbl>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Weight Section ──
+function WeightSection({data,onSave}){
+  const tkey=dk(today());
+  const [input,setInput]=useState(data[tkey]?.weight||"");
+  const ws=[];for(let i=0;i<7;i++){const w=data[dk(addDays(today(),-i))]?.weight;if(w)ws.push(w);}
+  const wAvg=ws.length?(ws.reduce((a,b)=>a+b,0)/ws.length).toFixed(1):"--";
+  const T=today();
+  const mw=[];for(let i=1;i<=dim(T.getFullYear(),T.getMonth());i++){const w=data[dk(new Date(T.getFullYear(),T.getMonth(),i))]?.weight;if(w)mw.push({i,w});}
+  const mc=mw.length>1?(mw[mw.length-1].w-mw[0].w).toFixed(1):null;
+  return(
+    <Card style={{marginBottom:12}}>
+      <Lbl style={{marginBottom:12}}>Weight</Lbl>
+      <div style={{display:"flex",gap:8,marginBottom:10}}>
+        <input type="number" step="0.1" placeholder="lbs" value={input} onChange={e=>setInput(e.target.value)}
+          style={{flex:1,background:S2,border:`1px solid ${B2}`,borderRadius:8,color:TX,fontSize:15,padding:"10px 12px",outline:"none",fontFamily:"inherit"}}/>
+        <button onClick={()=>{const w=parseFloat(input);if(w)onSave(tkey,w);}} style={{padding:"10px 16px",background:GD,border:`1px solid ${G}`,borderRadius:8,color:G,fontSize:11,letterSpacing:"0.1em",textTransform:"uppercase",cursor:"pointer"}}>Log</button>
+      </div>
+      <div style={{display:"flex",gap:8}}>
+        {[{label:"Current",val:data[tkey]?.weight?`${data[tkey].weight}`:"--"},{label:"Wk Avg",val:wAvg},{label:"Mo Δ",val:mc!==null?`${mc>0?"+":""}${mc}`:"--",color:parseFloat(mc)<0?GR:parseFloat(mc)>0?R:TX}].map(({label,val,color})=>(
+          <div key={label} style={{flex:1,background:S2,border:`1px solid ${B1}`,borderRadius:8,padding:"10px 6px",textAlign:"center"}}>
+            <div style={{fontSize:14,fontWeight:700,color:color||G}}>{val}</div>
+            <Lbl style={{marginTop:3}}>{label}</Lbl>
+          </div>
+        ))}
+      </div>
+      {mw.length>1&&<div style={{marginTop:12}}><Lbl style={{marginBottom:8}}>Monthly Trend</Lbl><MiniChart points={mw.map(x=>x.w)}/></div>}
+    </Card>
+  );
+}
+
+// ── Steps Section ──
+function StepsSection({data,onSave}){
+  const tkey=dk(today());
+  const [input,setInput]=useState(data[tkey]?.steps||"");
+  const GOAL=10000;
+  const ts=data[tkey]?.steps||0;
+  const T=today();
+  const ws=[];for(let i=0;i<7;i++){const s=data[dk(addDays(T,-i))]?.steps;if(s)ws.push(s);}
+  const wAvg=ws.length?Math.round(ws.reduce((a,b)=>a+b,0)/ws.length):0;
+  const ms=[];for(let i=1;i<=dim(T.getFullYear(),T.getMonth());i++){const s=data[dk(new Date(T.getFullYear(),T.getMonth(),i))]?.steps;if(s)ms.push(s);}
+  const mAvg=ms.length?Math.round(ms.reduce((a,b)=>a+b,0)/ms.length):0;
+  const maxD=ms.length?Math.max(...ms):0;
+  return(
+    <Card style={{marginBottom:12}}>
+      <Lbl style={{marginBottom:12}}>Steps</Lbl>
+      <div style={{display:"flex",gap:8,marginBottom:10}}>
+        <input type="number" placeholder="steps today" value={input} onChange={e=>setInput(e.target.value)}
+          style={{flex:1,background:S2,border:`1px solid ${B2}`,borderRadius:8,color:TX,fontSize:15,padding:"10px 12px",outline:"none",fontFamily:"inherit"}}/>
+        <button onClick={()=>{const s=parseInt(input);if(s)onSave(tkey,s);}} style={{padding:"10px 16px",background:GD,border:`1px solid ${G}`,borderRadius:8,color:G,fontSize:11,letterSpacing:"0.1em",textTransform:"uppercase",cursor:"pointer"}}>Log</button>
+      </div>
+      <div style={{marginBottom:10}}>
+        <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}>
+          <span style={{fontSize:12,color:MT}}>{ts.toLocaleString()} / {GOAL.toLocaleString()}</span>
+          <span style={{fontSize:12,color:ts>=GOAL?GR:G}}>{Math.round((ts/GOAL)*100)}%</span>
+        </div>
+        <Bar value={ts} max={GOAL} color={ts>=GOAL?GR:G}/>
+      </div>
+      <div style={{display:"flex",gap:8}}>
+        {[{label:"Wk Avg",val:wAvg?wAvg.toLocaleString():"--"},{label:"Mo Avg",val:mAvg?mAvg.toLocaleString():"--"},{label:"Best Day",val:maxD?maxD.toLocaleString():"--"}].map(({label,val})=>(
+          <div key={label} style={{flex:1,background:S2,border:`1px solid ${B1}`,borderRadius:8,padding:"10px 6px",textAlign:"center"}}>
+            <div style={{fontSize:14,fontWeight:700,color:G}}>{val}</div>
+            <Lbl style={{marginTop:3}}>{label}</Lbl>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+// ── Reflection ──
+function Reflection({data,onChange}){
+  const fields=[{key:"win",label:"Today's Win"},{key:"slowed",label:"What Slowed Me Down?"},{key:"priority",label:"Tomorrow's #1 Priority"}];
+  return(
+    <Card style={{marginBottom:12}}>
+      <Lbl style={{marginBottom:12}}>Daily Reflection</Lbl>
+      {fields.map(f=>(
+        <div key={f.key} style={{marginBottom:10}}>
+          <Lbl style={{marginBottom:5}}>{f.label}</Lbl>
+          <textarea rows={2} value={data?.[f.key]||""} onChange={e=>onChange(f.key,e.target.value)} placeholder="..."
+            style={{width:"100%",background:S2,border:`1px solid ${B2}`,borderRadius:8,color:TX,fontSize:13,lineHeight:1.5,padding:"8px 10px",outline:"none",resize:"none",fontFamily:"inherit"}}/>
+        </div>
+      ))}
+    </Card>
+  );
+}
+
+// ── Streaks Panel ──
+function StreaksPanel({data}){
+  const allH=[...KEYSTONE,...SYSTEMS,{id:"morning",label:"Morning Routine"},{id:"night",label:"Night Routine"},...AVOID];
+  const rows=allH.map(h=>{const{cur,best}=calcStreak(data,h.id);return{...h,cur,best};}).sort((a,b)=>b.cur-a.cur);
+  return(
+    <Card style={{marginBottom:12}}>
+      <Lbl style={{marginBottom:12}}>All Streaks</Lbl>
+      {rows.map(r=>(
+        <div key={r.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"9px 0",borderBottom:`1px solid ${B1}`}}>
+          <div style={{fontSize:12,color:r.cur>0?TX:MT,flex:1}}>{r.label}</div>
+          <div style={{display:"flex",gap:12,alignItems:"center"}}>
+            <span style={{fontSize:11,color:MT}}>best {r.best}d</span>
+            <span style={{fontSize:12,color:r.cur>0?G:MT,fontWeight:700,minWidth:40,textAlign:"right"}}>{r.cur>0?`🔥${r.cur}`:`${r.cur}d`}</span>
+          </div>
+        </div>
+      ))}
+    </Card>
+  );
+}
+
+// ── Monthly/Weekly Reviews ──
+function MonthlyReview({data}){
+  const T=today(),y=T.getFullYear(),m=T.getMonth(),n=dim(y,m);
+  let tot=0,dn=0,perf=0,bestS=0,cur=0;
+  for(let i=1;i<=n;i++){
+    const d=new Date(y,m,i);if(d>T)break;
+    const{pct,done:dc,total:tc}=dayScore(data[dk(d)]||{});
+    tot+=tc;dn+=dc;
+    if(pct>=90){perf++;cur++;bestS=Math.max(bestS,cur);}else cur=0;
+  }
+  const rate=tot>0?Math.round((dn/tot)*100):0;
+  const mw=[];for(let i=1;i<=n;i++){const d=new Date(y,m,i);if(d>T)break;const w=data[dk(d)]?.weight;if(w)mw.push(w);}
+  const wl=mw.length>1?(mw[0]-mw[mw.length-1]).toFixed(1):null;
+  const ms=[];for(let i=1;i<=n;i++){const d=new Date(y,m,i);if(d>T)break;const s=data[dk(d)]?.steps;if(s)ms.push(s);}
+  const sa=ms.length?Math.round(ms.reduce((a,b)=>a+b,0)/ms.length):0;
+  return(
+    <Card style={{marginBottom:12}}>
+      <Lbl style={{marginBottom:12}}>Monthly Review — {MN[m]}</Lbl>
+      <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+        {[{label:"Success Rate",val:`${rate}%`,color:rate>=70?G:R},{label:"Perfect Days",val:perf},{label:"Best Streak",val:`${bestS}d`},{label:"Avg Steps",val:sa?sa.toLocaleString():"--"},{label:"Weight Lost",val:wl?`${wl} lbs`:"--",color:parseFloat(wl)>0?GR:TX}].map(({label,val,color})=>(
+          <div key={label} style={{flex:"1 1 calc(33% - 8px)",background:S2,border:`1px solid ${B1}`,borderRadius:8,padding:"10px 6px",textAlign:"center"}}>
+            <div style={{fontSize:15,fontWeight:700,color:color||G}}>{val}</div>
+            <Lbl style={{marginTop:2}}>{label}</Lbl>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+function WeeklyReview({data}){
+  const T=today();
+  const days=[];for(let i=6;i>=0;i--)days.push(addDays(T,-i));
+  let tot=0,dn=0,perf=0;const missed={};
+  days.forEach(d=>{
+    const dd=data[dk(d)]||{};
+    ALL_IDS.forEach(id=>{
+      tot++;
+      const isAv=!!AVOID.find(a=>a.id===id);
+      const ok=isAv?dd[id]==="ok":dd[id]==="done";
+      if(ok)dn++;else missed[id]=(missed[id]||0)+1;
+    });
+    if(dayScore(dd).pct>=90)perf++;
+  });
+  const rate=tot>0?Math.round((dn/tot)*100):0;
+  const ws=days.map(d=>data[dk(d)]?.steps).filter(Boolean);
+  const sa=ws.length?Math.round(ws.reduce((a,b)=>a+b,0)/ws.length):0;
+  const allH=[...KEYSTONE,...SYSTEMS,{id:"morning",label:"Morning Routine"},{id:"night",label:"Night Routine"},...AVOID];
+  const topM=allH.filter(h=>missed[h.id]>0).sort((a,b)=>(missed[b.id]||0)-(missed[a.id]||0)).slice(0,3);
+  return(
+    <Card style={{marginBottom:12}}>
+      <Lbl style={{marginBottom:12}}>Weekly Review</Lbl>
+      <div style={{display:"flex",gap:8,marginBottom:topM.length?12:0}}>
+        {[{label:"Completion",val:`${rate}%`,color:rate>=70?G:R},{label:"Perfect Days",val:perf,color:G},{label:"Step Avg",val:sa?sa.toLocaleString():"--"}].map(({label,val,color})=>(
+          <div key={label} style={{flex:1,background:S2,border:`1px solid ${B1}`,borderRadius:8,padding:"10px 6px",textAlign:"center"}}>
+            <div style={{fontSize:16,fontWeight:700,color:color||TX}}>{val}</div>
+            <Lbl style={{marginTop:2}}>{label}</Lbl>
+          </div>
+        ))}
+      </div>
+      {topM.length>0&&<div><Lbl style={{marginBottom:6}}>Most Missed</Lbl>{topM.map(h=><div key={h.id} style={{fontSize:12,color:R,padding:"3px 0"}}>· {h.label} ({missed[h.id]}x)</div>)}</div>}
+    </Card>
+  );
+}
+
+// ── Achievements ──
+function AchievementsPanel({stats}){
+  return(
+    <Card style={{marginBottom:12}}>
+      <Lbl style={{marginBottom:12}}>Achievements</Lbl>
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {ACHIEVEMENTS.map(a=>{
+          const unlocked=a.check(stats);
+          return(
+            <div key={a.id} style={{display:"flex",alignItems:"center",gap:12,background:unlocked?GD:S2,border:`1px solid ${unlocked?G:B2}`,borderRadius:9,padding:"10px 12px",opacity:unlocked?1:0.4}}>
+              <span style={{fontSize:20}}>{a.icon}</span>
+              <div style={{flex:1}}>
+                <div style={{fontSize:13,color:unlocked?G:MT,fontWeight:600}}>{a.label}</div>
+                <div style={{fontSize:10,color:MT,marginTop:1}}>{a.desc}</div>
+              </div>
+              {unlocked&&<span style={{fontSize:14,color:G}}>✓</span>}
+            </div>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+// ════════════════════════════════════════
+// ── Vape Counter Tab ──
+// ════════════════════════════════════════
+function VapeTab({data,onUpdate}){
+  const tkey=dk(today());
+  const hits=data[tkey]?.vape||0;
+  const notes=data[tkey]?.vapeNote||"";
+  const goal=data.vapeGoal||75;
+  const T=today();
+
+  // Weekly hits
+  const weekHits=[];for(let i=6;i>=0;i--){const h=data[dk(addDays(T,-i))]?.vape||0;weekHits.push(h);}
+  const weekAvg=Math.round(weekHits.reduce((a,b)=>a+b,0)/7);
+  // Prev week
+  const prevWeekHits=[];for(let i=13;i>=7;i--){const h=data[dk(addDays(T,-i))]?.vape||0;prevWeekHits.push(h);}
+  const prevWeekAvg=Math.round(prevWeekHits.reduce((a,b)=>a+b,0)/7);
+  const trend=weekAvg<prevWeekAvg?"down":weekAvg>prevWeekAvg?"up":"flat";
+
+  // Monthly
+  const monthHits=[];for(let i=1;i<=dim(T.getFullYear(),T.getMonth());i++){const d=new Date(T.getFullYear(),T.getMonth(),i);if(d>T)break;monthHits.push(data[dk(d)]?.vape||0);}
+  const monthAvg=monthHits.length?Math.round(monthHits.reduce((a,b)=>a+b,0)/monthHits.length):0;
+  const maxDay=monthHits.length?Math.max(...monthHits):0;
+
+  const gs=vapeGoalStreak(data,goal);
+
+  const addHit=()=>onUpdate(tkey,"vape",hits+1);
+  const undo=()=>onUpdate(tkey,"vape",Math.max(0,hits-1));
+  const resetDay=()=>onUpdate(tkey,"vape",0);
+  const setGoal=(v)=>onUpdate(null,"vapeGoal",v);
+  const setNote=(v)=>onUpdate(tkey,"vapeNote",v);
+
+  const underGoal=goal>0&&hits<goal;
+  const barColor=hits>=goal?R:hits>=goal*0.75?"#e67e22":GR;
+
+  return(
+    <div>
+      {/* Big counter */}
+      <Card style={{marginBottom:12,textAlign:"center"}}>
+        <Lbl style={{marginBottom:16}}>Today's Hits</Lbl>
+        <div style={{fontSize:80,fontWeight:800,color:underGoal?TX:R,letterSpacing:"-0.04em",lineHeight:1,marginBottom:8,transition:"color 0.3s"}}>{hits}</div>
+        <div style={{fontSize:11,color:MT,marginBottom:20}}>
+          {goal>0?(underGoal?`${goal-hits} under goal`:`${hits-goal} over goal`):"No goal set"}
+        </div>
+        {goal>0&&(
+          <div style={{marginBottom:20}}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+              <span style={{fontSize:12,color:MT}}>{hits} / {goal} hits</span>
+              <span style={{fontSize:12,color:barColor}}>{Math.round((hits/goal)*100)}% used</span>
+            </div>
+            <Bar value={hits} max={goal} color={barColor} height={6}/>
+          </div>
+        )}
+        <button onClick={addHit} style={{width:"100%",padding:"18px 0",background:GD,border:`1px solid ${G}`,borderRadius:12,color:G,fontSize:18,fontWeight:700,cursor:"pointer",letterSpacing:"0.02em",marginBottom:12}}>+ 1 Hit</button>
+        <div style={{display:"flex",gap:8}}>
+          <button onClick={undo} style={{flex:1,padding:"11px 0",background:S2,border:`1px solid ${B2}`,borderRadius:9,color:MT,fontSize:12,cursor:"pointer"}}>Undo</button>
+          <button onClick={resetDay} style={{flex:1,padding:"11px 0",background:RD,border:`1px solid ${R}`,borderRadius:9,color:R,fontSize:12,cursor:"pointer"}}>Reset Day</button>
+        </div>
+      </Card>
+
+      {/* Stats row */}
+      <div style={{display:"flex",gap:8,marginBottom:12}}>
+        {[{label:"Wk Avg",val:weekAvg},{label:"Mo Avg",val:monthAvg},{label:"Best Day",val:maxDay}].map(({label,val})=>(
+          <div key={label} style={{flex:1,background:S1,border:`1px solid ${B1}`,borderRadius:10,padding:"12px 8px",textAlign:"center"}}>
+            <div style={{fontSize:18,fontWeight:700,color:G}}>{val}</div>
+            <Lbl style={{marginTop:3}}>{label}</Lbl>
+          </div>
+        ))}
+      </div>
+
+      {/* Trend */}
+      <Card style={{marginBottom:12}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
+          <Lbl>Weekly Trend</Lbl>
+          <span style={{fontSize:13,color:trend==="down"?GR:trend==="up"?R:MT,fontWeight:600}}>
+            {trend==="down"?"📉 Down this week":trend==="up"?"📈 Up this week":"→ Holding steady"}
+          </span>
+        </div>
+        {weekHits.some(h=>h>0)&&(
+          <>
+            <Lbl style={{marginBottom:8}}>Last 7 Days</Lbl>
+            <MiniChart points={weekHits} color={trend==="down"?GR:trend==="up"?R:G}/>
+          </>
+        )}
+      </Card>
+
+      {/* Goal selector */}
+      <Card style={{marginBottom:12}}>
+        <Lbl style={{marginBottom:12}}>Daily Goal</Lbl>
+        <div style={{display:"flex",flexDirection:"column",gap:6}}>
+          {VAPE_GOALS.map(vg=>(
+            <div key={vg.val} onClick={()=>setGoal(vg.val)} style={{display:"flex",alignItems:"center",justifyContent:"space-between",background:goal===vg.val?GD:S2,border:`1px solid ${goal===vg.val?G:B2}`,borderRadius:9,padding:"11px 14px",cursor:"pointer"}}>
+              <span style={{fontSize:13,color:goal===vg.val?G:TX}}>{vg.label}</span>
+              {goal===vg.val&&<span style={{fontSize:12,color:G}}>✓</span>}
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {/* Streak */}
+      <Card style={{marginBottom:12}}>
+        <Lbl style={{marginBottom:12}}>Goal Streak</Lbl>
+        <div style={{textAlign:"center",padding:"8px 0"}}>
+          <div style={{fontSize:40,fontWeight:800,color:gs>0?G:MT,letterSpacing:"-0.03em"}}>{gs>0?`🔥${gs}`:gs}</div>
+          <div style={{fontSize:12,color:MT,marginTop:4}}>days under goal</div>
+        </div>
+      </Card>
+
+      {/* Monthly chart */}
+      {monthHits.some(h=>h>0)&&(
+        <Card style={{marginBottom:12}}>
+          <Lbl style={{marginBottom:12}}>Monthly Hits</Lbl>
+          <MiniChart points={monthHits} color={G}/>
+          {goal>0&&<div style={{marginTop:8,fontSize:11,color:MT}}>Goal line: {goal} hits/day</div>}
+        </Card>
+      )}
+
+      {/* Notes */}
+      <Card style={{marginBottom:12}}>
+        <Lbl style={{marginBottom:8}}>Daily Notes</Lbl>
+        <textarea rows={3} value={notes} onChange={e=>setNote(e.target.value)} placeholder="Triggers, patterns, notes..."
+          style={{width:"100%",background:S2,border:`1px solid ${B2}`,borderRadius:8,color:TX,fontSize:13,lineHeight:1.5,padding:"8px 10px",outline:"none",resize:"none",fontFamily:"inherit"}}/>
+      </Card>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════
+// ── Main App ──
+// ════════════════════════════════════════
+function App(){
+  const [raw,setRaw]=useState(()=>load());
+  const [tab,setTab]=useState("today");
+  const tkey=dk(today());
+  const td=raw[tkey]||{};
+
+  // Generic setter for habit states
+  const setVal=useCallback((id,val)=>{
+    setRaw(prev=>{
+      const next={...prev,[tkey]:{...(prev[tkey]||{}),[id]:val}};
+      if(val===undefined)delete next[tkey][id];
+      persist(next);return next;
+    });
+  },[tkey]);
+
+  const setWeight=useCallback((key,w)=>{
+    setRaw(prev=>{const next={...prev,[key]:{...(prev[key]||{}),weight:w}};persist(next);return next;});
+  },[]);
+
+  const setSteps=useCallback((key,s)=>{
+    setRaw(prev=>{const next={...prev,[key]:{...(prev[key]||{}),steps:s}};persist(next);return next;});
+  },[]);
+
+  const setRef=useCallback((field,val)=>{
+    setRaw(prev=>{const next={...prev,[tkey]:{...(prev[tkey]||{}),[field]:val}};persist(next);return next;});
+  },[tkey]);
+
+  // Vape updater — key=null means top-level (vapeGoal)
+  const setVape=useCallback((key,field,val)=>{
+    setRaw(prev=>{
+      let next;
+      if(key===null){next={...prev,[field]:val};}
+      else{next={...prev,[key]:{...(prev[key]||{}),[field]:val}};}
+      persist(next);return next;
+    });
+  },[]);
+
+  const {done,fail,total,pct}=useMemo(()=>dayScore(td),[td]);
+
+  const kStreaks=useMemo(()=>{const o={};KEYSTONE.forEach(h=>{o[h.id]=calcStreak(raw,h.id);});return o;},[raw]);
+
+  const curStreak=useMemo(()=>{let s=0;for(let i=0;i<365;i++){const d=addDays(today(),-i);if(dayScore(raw[dk(d)]||{}).pct>=70)s++;else break;}return s;},[raw]);
+  const bestStreak=useMemo(()=>{let b=0,c=0;for(let i=364;i>=0;i--){const d=addDays(today(),-i);if(dayScore(raw[dk(d)]||{}).pct>=70){c++;b=Math.max(b,c);}else c=0;}return b;},[raw]);
+  const monthlyRate=useMemo(()=>{
+    const T=today(),y=T.getFullYear(),m=T.getMonth(),n=dim(y,m);
+    let tot=0,dn=0;
+    for(let i=1;i<=n;i++){const d=new Date(y,m,i);if(d>T)break;const{done:dc,total:tc}=dayScore(raw[dk(d)]||{});tot+=tc;dn+=dc;}
+    return tot>0?Math.round((dn/tot)*100):0;
+  },[raw]);
+
+  const aStats=useMemo(()=>{
+    let longestStreak=0,gymTotal=0,noweedStreak=0,perfectWeek=false,lbsLost=0,vgs=0;
+    const allH=[...KEYSTONE,...SYSTEMS,{id:"morning"},{id:"night"},...AVOID];
+    allH.forEach(h=>{const{best}=calcStreak(raw,h.id);longestStreak=Math.max(longestStreak,best);});
+    Object.entries(raw).forEach(([,dd])=>{if(dd&&dd.gym==="done")gymTotal++;});
+    noweedStreak=calcStreak(raw,"noweed").cur;
+    let pw=0;
+    for(let i=6;i>=0;i--){const d=addDays(today(),-i);if(d>today())break;if(dayScore(raw[dk(d)]||{}).pct>=90)pw++;else pw=0;}
+    perfectWeek=pw>=7;
+    const T=today(),ws=[];
+    for(let i=0;i<365;i++){const w=raw[dk(addDays(T,-i))]?.weight;if(w)ws.push(w);}
+    if(ws.length>1)lbsLost=ws[ws.length-1]-ws[0];
+    vgs=vapeGoalStreak(raw,raw.vapeGoal||75);
+    return{longestStreak,gymTotal,noweedStreak,perfectWeek,lbsLost,vapeGoalStreak:vgs};
+  },[raw]);
+
+  const todayVapeHits=raw[tkey]?.vape||0;
+
+  const TABS=[{id:"today",label:"Today"},{id:"vape",label:"Vape"},{id:"streaks",label:"Streaks"},{id:"stats",label:"Stats"},{id:"awards",label:"Awards"}];
+
+  return(
+    <div style={{background:BG,minHeight:"100vh",color:TX,fontFamily:"-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif",paddingBottom:60}}>
+      {/* Tab bar */}
+      <div style={{position:"sticky",top:0,zIndex:100,background:BG,borderBottom:`1px solid ${B1}`,display:"flex"}}>
+        {TABS.map(t=>(
+          <div key={t.id} onClick={()=>setTab(t.id)} style={{flex:1,padding:"13px 0",fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",textAlign:"center",cursor:"pointer",color:tab===t.id?G:MT,borderBottom:`2px solid ${tab===t.id?G:"transparent"}`,transition:"all 0.15s"}}>{t.label}</div>
+        ))}
+      </div>
+
+      <div style={{padding:"14px 14px 0"}}>
+
+        {/* ── TODAY ── */}
+        {tab==="today"&&(
+          <>
+            {/* Score ring + stats */}
+            <Card style={{marginBottom:12}}>
+              <div style={{display:"flex",alignItems:"center",gap:16}}>
+                <ScoreRing pct={pct}/>
+                <div style={{flex:1}}>
+                  <div style={{fontSize:12,color:MT,marginBottom:6}}>{done} done · {fail} failed · {total-done-fail} left</div>
+                  <div style={{display:"flex",flexDirection:"column",gap:6}}>
+                    {[{label:"Streak",val:`${curStreak}d`,color:curStreak>0?G:TX},{label:"Best",val:`${bestStreak}d`,color:TX},{label:"Month",val:`${monthlyRate}%`,color:monthlyRate>=70?G:R}].map(({label,val,color})=>(
+                      <div key={label} style={{display:"flex",justifyContent:"space-between"}}>
+                        <span style={{fontSize:11,color:MT,letterSpacing:"0.08em",textTransform:"uppercase"}}>{label}</span>
+                        <span style={{fontSize:12,fontWeight:700,color}}>{val}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </Card>
+
+            {/* Dashboard quick-view cards */}
+            <DashCards pct={pct} weight={raw[tkey]?.weight} steps={raw[tkey]?.steps} vapeHits={todayVapeHits} curStreak={curStreak}/>
+
+            <Lbl style={{marginBottom:8,paddingLeft:2}}>Keystone Habits</Lbl>
+            {KEYSTONE.map(h=><HabitRow key={h.id} habit={h} value={td[h.id]} onChange={v=>setVal(h.id,v)} streak={kStreaks[h.id]}/>)}
+
+            <Lbl style={{marginBottom:8,paddingLeft:2,marginTop:16}}>Daily Systems</Lbl>
+            {SYSTEMS.map(h=><HabitRow key={h.id} habit={h} value={td[h.id]} onChange={v=>setVal(h.id,v)} streak={null}/>)}
+
+            <Lbl style={{marginBottom:8,paddingLeft:2,marginTop:16}}>Routines</Lbl>
+            <RoutineRow label="Morning Routine" steps={MORNING_STEPS} value={td.morning} onChange={v=>setVal("morning",v)}/>
+            <RoutineRow label="Night Routine" steps={NIGHT_STEPS} value={td.night} onChange={v=>setVal("night",v)}/>
+
+            <Lbl style={{marginBottom:8,paddingLeft:2,marginTop:16}}>Avoid — ✓ Green = Clean · ✕ Red = Failed</Lbl>
+            {AVOID.map(h=><HabitRow key={h.id} habit={h} value={td[h.id]} onChange={v=>setVal(h.id,v)} streak={null}/>)}
+
+            <div style={{marginTop:16}}>
+              <WeightSection data={raw} onSave={setWeight}/>
+              <StepsSection data={raw} onSave={setSteps}/>
+              <Reflection data={td} onChange={setRef}/>
+            </div>
+          </>
+        )}
+
+        {tab==="vape"&&<VapeTab data={raw} onUpdate={setVape}/>}
+        {tab==="streaks"&&<StreaksPanel data={raw}/>}
+        {tab==="stats"&&(<><MonthlyReview data={raw}/><WeeklyReview data={raw}/><WeightSection data={raw} onSave={setWeight}/><StepsSection data={raw} onSave={setSteps}/></>)}
+        {tab==="awards"&&<AchievementsPanel stats={aStats}/>}
+
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
